@@ -108,9 +108,14 @@ script: python -m pytest -q
 No database, no DSN:
 
 ```bash
-python -m pytest -q tests/test_unit_offline.py tests/test_acceptance_offline.py tests/test_offline_selfcheck.py
-python scripts/offline_selfcheck.py
+python scripts/offline_tests.py          # standard entry point: pytest over the four offline files
+python scripts/offline_selfcheck.py      # static AC1-AC4 checks + role matrix + IAM HMAC
 ```
+
+`scripts/offline_tests.py` pins `cwd` to the repository root, names the four
+offline test files explicitly and forwards extra arguments to pytest, so the
+run does not depend on the caller directory, pytest rootdir discovery or
+`tests/__init__.py` import layout. Its exit code is pytest's exit code.
 
 `tests/conftest.py::db_selfcheck` is an autouse session fixture: when the DSN is
 missing it prints one hint and the database-backed tests skip, they never fail.
@@ -165,8 +170,8 @@ no `site_test_app_%` role and no `cmstest_%` schema.
 Offline, with no DSN exported:
 
 ```
-$ python -m pytest -q tests/test_unit_offline.py tests/test_acceptance_offline.py tests/test_offline_selfcheck.py
-21 passed in 0.20s
+$ python scripts/offline_tests.py
+21 passed in 0.45s
 $ python scripts/offline_selfcheck.py
 [offline-selfcheck] passed=6/6
 OFFLINE_SELFCHECK_EXIT=0

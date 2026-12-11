@@ -1,4 +1,4 @@
-"""AC4: the runtime role may append and read audit rows, never mutate them."""
+"""AC4: the runtime role may append audit rows only; SELECT and every mutation fail."""
 
 from __future__ import annotations
 

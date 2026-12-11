@@ -139,9 +139,10 @@ Both DSNs are required together: when either one is missing, `tests/conftest.py:
 
 The commands above are the manual equivalent of the fixtures; `pytest` does
 not require the manual `CREATE SCHEMA` step. Recorded result: `76 passed in
-69.64s (0:01:09)`. Offline checks: `python -m pytest -q tests/test_unit_offline.py
+69.64s (0:01:09)`. Offline checks (no database): `python scripts/offline_tests.py` -> `21 passed`,
+exit code 0; the equivalent explicit call is `python -m pytest -q tests/test_unit_offline.py
 tests/test_hmac_mechanism.py tests/test_acceptance_offline.py
-tests/test_offline_selfcheck.py` -> `21 passed`; `python scripts/offline_selfcheck.py`
+tests/test_offline_selfcheck.py`. `python scripts/offline_selfcheck.py`
 -> `passed=6/6`, `OFFLINE_SELFCHECK_EXIT=0`. `docs/testing.md` covers the docker
 compose stack, the manual provisioning script and the CI equivalent.
 
