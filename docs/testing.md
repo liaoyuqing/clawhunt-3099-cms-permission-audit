@@ -174,7 +174,8 @@ missing it prints one hint and the database-backed tests skip, they never fail.
 | `tests/test_unit_offline.py` | 10 | pure logic: matrix, 403 body, self-review, digest, audit count, settings |
 | `tests/test_admin_scope.py` | 2 | `site_admin` holds all 12 actions (editing included) and can create a draft |
 | `tests/test_audit_payload_privacy.py` | 3 | audit digests cover a whitelist; bodies, e-mails and phone numbers never enter |
-| `tests/test_audit_failure_does_not_mask_403.py` | 2 | a stubbed or revoked audit INSERT still returns 403 with `X-Audit-Trail: write-failed`, never 500 |
+| `tests/test_audit_failure_does_not_mask_403.py` | 2 | a stubbed or revoked audit INSERT still returns 403 with `X-Audit-Trail: write-failed`, plus the JSONL fallback line and an idempotent replay |
+| `tests/test_audit_ledgers.py` | 3 | write ledger and deny ledger stay disjoint; a 422 enters neither |
 | `tests/test_ip_hash_key_management.py` | 2 | the HMAC key is environment-only (legacy alias accepted); startup fails without it |
 
 ## Cleanup after a manual run
@@ -194,9 +195,9 @@ PostgreSQL 16.16, Python 3.11.9, pytest 8.4.2, one script run, exit code 0:
 
 ```
 $ python -m pytest -q
-........................................................................ [ 84%]
-.............                                                            [100%]
-85 passed in 81.47s (0:01:21)
+........................................................................ [ 81%]
+................                                                         [100%]
+88 passed in 95.36s (0:01:35)
 ```
 
 The single warning is a Starlette deprecation notice about the bundled test

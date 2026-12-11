@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -148,8 +148,22 @@ class SiteAuditLog(Base):
     """Append-only audit table: no updated_at, no deleted_at, no mutation API."""
 
     __tablename__ = "site_audit_log"
+    __table_args__ = (
+        UniqueConstraint("event_id", name="uq_site_audit_log_event_id"),
+        CheckConstraint("ledger IN ('write', 'deny')", name="ck_site_audit_log_ledger"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=new_uuid)
+    # Two ledgers share the append-only table: 'write' rows are successful
+    # business writes (exactly one per write), 'deny' rows are refusals
+    # (403/404/409) and never count as writes. event_id is the replay key.
+    ledger: Mapped[str] = mapped_column(String(8), nullable=False, default="write", server_default="write")
+    event_id: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default=lambda: uuid.uuid4().hex,
+        server_default=text("replace(gen_random_uuid()::text, '-', '')"),
+    )
     org_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     site_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     actor_id: Mapped[str] = mapped_column(String(64), nullable=False)

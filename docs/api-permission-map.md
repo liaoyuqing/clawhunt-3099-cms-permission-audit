@@ -1,11 +1,19 @@
 # Write endpoint to permission and audit map
 
 Every row below is asserted by `tests/test_ac3_audit_coverage.py` in both
-directions. An authorised call grows `site_audit_log` by exactly one row with
-`result='ok'`; a call without the action grows it by exactly one row with
-`result='denied'`, the same `action` and `target_type`, the caller as `actor_id`
-and null `before_hash`/`after_hash`. The same file fails if a new `/api/site/`
-write route appears in the OpenAPI document without a case here.
+directions. The append-only table holds two ledgers, distinguished by
+`site_audit_log.ledger`:
+
+- `write` — an authorised call appends exactly one row with `result='ok'`,
+  the permission action and the business `target_type`. This is the ledger the
+  AC3 invariant counts.
+- `deny` — a call without the action appends exactly one row with
+  `action='DENY'`, `result='denied'`, `reason_code='forbidden'`, the caller as
+  `actor_id`, the business `target_type` and null `before_hash`/`after_hash`.
+  Deny rows are never counted as writes.
+
+The same file fails if a new `/api/site/` write route appears in the OpenAPI
+document without a case here.
 
 | Method | Path | Permission action | Audit action | Target type |
 | --- | --- | --- | --- | --- |
@@ -36,12 +44,16 @@ has no audit route.
 `result`, `reason_code`, `self_review`, `created_at`. `ip_hash` is written by the application and
 cannot be read back by that role.
 
-Every back-office write call that reaches the business write layer appends exactly
-one `site_audit_log` row, whatever the outcome (2xx, 403, 404, 409). A call stopped
-earlier by request validation (422) appends no audit row; it appends one row to
-`site_request_reject` (`id`, `org_id`, `site_id`, `endpoint`, `reason_code`,
-`created_at`) instead, so probe traffic cannot pollute the audit trail and that
-table can have its own retention period.
+A successful call appends one write-ledger row. A refusal appends one deny-ledger
+row: 403 from `require_site_permission` or the self-review rule, and 404/409 from
+the exception handlers. A call stopped earlier by request validation (422) enters
+neither ledger; it appends one row to `site_request_reject` (`id`, `org_id`,
+`site_id`, `endpoint`, `reason_code`, `created_at`), so probe traffic cannot
+pollute the trail and that table can have its own retention period.
+
+`ledger` is constrained to `write` | `deny` by `ck_site_audit_log_ledger`, and
+`event_id` is unique (`uq_site_audit_log_event_id`): it is the replay key of the
+fallback channel used when the deny INSERT fails.
 
 | `result` | `reason_code` | When |
 | --- | --- | --- |
@@ -52,9 +64,10 @@ table can have its own retention period.
 | `rejected` | `invalid_state` | 409 invalid or changed state (`invalid_state`, `media_upload_not_allowed_in_state`) |
 
 `ck_site_audit_log_reason` allows only those four codes or NULL.
-`commit_with_audit_check` verifies exactly one row before commit and returns 500
-`audit_invariant_violation` without committing otherwise; a denied 403 is recorded
-exactly once by the permission dependency and committed by the session teardown.
+`commit_with_audit_check` verifies exactly one **write** row before commit and
+returns 500 `audit_invariant_violation` without committing otherwise; a denied 403
+records exactly one deny row, committed by the session teardown, and is never
+counted by that guard.
 `site_request_reject` rows carry `reason_code='invalid_request'`.
 
 `before_hash` / `after_hash` are SHA-256 digests of a canonical JSON document of

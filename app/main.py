@@ -2,13 +2,58 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import logging
+
 from fastapi import FastAPI
 from sqlalchemy import text
 
+from app.audit import replay_audit_fallback
 from app.config import ConfigError, Settings, load_settings
 from app.db import make_engine, make_session_factory
 from app.rejections import install_exception_handlers
 from app.routers import admin, content
+
+
+logger = logging.getLogger(__name__)
+
+
+def _make_lifespan():
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI):
+        settings = app.state.settings
+        factory = app.state.session_factory
+
+        def _replay_once() -> int:
+            session = factory()
+            try:
+                return replay_audit_fallback(session, settings)
+            except Exception as exc:  # the fallback file survives for the next pass
+                session.rollback()
+                logger.warning("audit fallback replay failed: %s: %s", type(exc).__name__, exc)
+                return 0
+            finally:
+                session.close()
+
+        inserted = await asyncio.to_thread(_replay_once)
+        if inserted:
+            logger.info("replayed %s audit fallback record(s)", inserted)
+
+        async def _replay_loop() -> None:
+            while True:
+                await asyncio.sleep(settings.audit_replay_seconds)
+                await asyncio.to_thread(_replay_once)
+
+        task = asyncio.create_task(_replay_loop())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    return lifespan
 
 
 def _verify_runtime_role(settings: Settings, engine) -> None:
@@ -42,6 +87,7 @@ def create_app(
 ) -> FastAPI:
     settings = (settings or load_settings()).validate()
     app = FastAPI(
+        lifespan=_make_lifespan(),
         title="Membership site content permissions and audit",
         version="1.0.0",
         description="Role based permission dependency and append-only audit trail for the site back office.",

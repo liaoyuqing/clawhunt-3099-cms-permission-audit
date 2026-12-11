@@ -3,7 +3,16 @@
 from __future__ import annotations
 
 from app.permissions import Actions
-from tests.support import ADMIN_ID, EDITOR_ID, REVIEWER2_ID, audit_rows, auth, create_item, submit_version
+from tests.support import (
+    ADMIN_ID,
+    EDITOR_ID,
+    REVIEWER2_ID,
+    audit_deny_rows,
+    audit_rows,
+    auth,
+    create_item,
+    submit_version,
+)
 
 
 def _own_version(client, headers):
@@ -20,8 +29,9 @@ def test_admin_cannot_approve_own_submission(client, engine):
 
     assert response.status_code == 403, response.text
     assert response.json()["detail"]["code"] == "self_review_forbidden"
-    rows = audit_rows(engine, Actions.CONTENT_APPROVE, version_id)
+    rows = audit_deny_rows(engine, target_id=version_id)
     assert len(rows) == 1
+    assert rows[0]["ledger"] == "deny" and rows[0]["action"] == "DENY"
     assert rows[0]["result"] == "denied"
     assert rows[0]["self_review"] is True
     assert rows[0]["actor_id"] == ADMIN_ID
@@ -35,8 +45,9 @@ def test_admin_with_stacked_editor_role_still_cannot_self_review(client, engine)
 
     assert response.status_code == 403, response.text
     assert response.json()["detail"]["code"] == "self_review_forbidden"
-    rows = audit_rows(engine, Actions.CONTENT_APPROVE, version_id)
+    rows = audit_deny_rows(engine, target_id=version_id)
     assert len(rows) == 1
+    assert rows[0]["ledger"] == "deny" and rows[0]["action"] == "DENY"
     assert rows[0]["result"] == "denied"
     assert rows[0]["self_review"] is True
     assert rows[0]["actor_id"] == ADMIN_ID

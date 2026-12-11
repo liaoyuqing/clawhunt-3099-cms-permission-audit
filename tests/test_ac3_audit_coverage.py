@@ -15,6 +15,7 @@ from tests.support import (
     PNG_BYTES,
     REVIEWER2_ID,
     audit_count,
+    audit_deny_count,
     audit_rows,
     unique_slug,
 )
@@ -243,7 +244,8 @@ def test_write_endpoint_appends_exactly_one_audit_row(client, engine, case):
 def test_write_endpoint_denies_and_appends_one_denied_audit_row(client, engine, case):
     seed = _seed(client, engine, case)
     headers = seed["reviewer"] if case.actor == "editor" else seed["editor"]
-    before = audit_count(engine, case.action)
+    before_write = audit_count(engine, case.action)
+    before_deny = audit_deny_count(engine)
     names = __import__("re").findall(r"\{([a-z_]+)\}", case.template)
     expected_target_id = str(seed[names[0]]) if names else ""
 
@@ -258,13 +260,20 @@ def test_write_endpoint_denies_and_appends_one_denied_audit_row(client, engine, 
     detail = response.json()["detail"]
     assert detail["code"] == "permission_denied"
     assert detail["required_action"] == case.action
-    assert audit_count(engine, case.action) == before + 1
+    assert audit_count(engine, case.action) == before_write
+    assert audit_deny_count(engine) == before_deny + 1
 
-    rows = audit_rows(engine, case.action, expected_target_id)
+    expected_actor = REVIEWER2_ID if case.actor == "editor" else EDITOR_ID
+    rows = [
+        row
+        for row in audit_rows(engine, action="DENY", target_id=expected_target_id, ledger="deny")
+        if row["actor_id"] == expected_actor and row["target_type"] == case.target_type
+    ]
     assert len(rows) == 1, rows
     row = rows[0]
+    assert row["ledger"] == "deny"
     assert row["result"] == "denied"
-    assert row["actor_id"] == (REVIEWER2_ID if case.actor == "editor" else EDITOR_ID)
+    assert row["actor_id"] == expected_actor
     assert row["target_type"] == case.target_type
     assert row["target_id"] == expected_target_id
     assert len(row["ip_hash"]) == 64

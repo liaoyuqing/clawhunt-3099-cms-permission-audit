@@ -28,10 +28,13 @@ which target.
   (`invalid_request`), which keeps probe traffic out of the audit trail and gives
   that table its own retention.
 - The request dependency owns one `Session` and one connection. A successful
-  route adds its business changes and the audit row to that session and commits
-  once; on a 403 the permission dependency adds `result='denied'` and flushes it,
-  and the same session commits during dependency teardown before the 403 is
-  returned. The audit write is never routed through a second connection.
+  route adds its business changes and one **write-ledger** row to that session and
+  commits once. A refusal never enters the write ledger: the permission dependency
+  (403) and the exception handlers (404/409) add one **deny-ledger** row
+  (`action='DENY'`, `reason_code`) and the same session commits during teardown.
+  The two ledgers share the append-only table and are distinguished by
+  `site_audit_log.ledger` (`write` | `deny`); a 422 enters neither and lands in
+  `site_request_reject` only.
 - `site_audit_log` has no update/delete route and no `updated_at`. The runtime
   database role is granted `INSERT` only on that table: the append-only writer
   can add rows but cannot read, edit or delete them. PostgreSQL rejects SELECT,
@@ -51,14 +54,20 @@ which target.
 - `site_audit_log.result` is an audit column beyond the requirement
   (`ok` / `denied` / `rejected`). The migration constrains it with
   `ck_site_audit_log_result` and no route updates a stored row, so the column
-  stays append-only like the rest of the table.
-- A 403 is decided before the audit INSERT is attempted. If the sink is
-  unavailable (database down, `INSERT` revoked, a stubbed failure), the response
-  still carries 403 with `reason_code="forbidden"` plus the header
-  `X-Audit-Trail: write-failed`; the failure is counted in
-  `app.audit.AUDIT_WRITE_FAILURES` and logged as a WARNING, never converted into
-  a 500. `tests/test_audit_failure_does_not_mask_403.py` proves both the stubbed
-  failure and a real `REVOKE INSERT`.
+  stays append-only like the rest of the table. `ledger` is constrained to
+  `write` | `deny` by `ck_site_audit_log_ledger`.
+- A refusal is decided before its audit INSERT is attempted. If the database sink
+  is unavailable (database down, `INSERT` revoked, a stubbed failure), the
+  403/404/409 response stands and carries `X-Audit-Trail: write-failed`; the deny
+  record is appended to the local **fallback channel**
+  (`SITE_AUDIT_FALLBACK_PATH`, JSONL, one line per refusal: `event_id`,
+  timestamp, ledger, actor, target, `reason_code`) and counted in
+  `app.audit.AUDIT_WRITE_FAILURES`, never converted into a 500. A replay job runs
+  at startup and every `SITE_AUDIT_REPLAY_SECONDS`; it inserts the records with a
+  plain `INSERT` and treats a unique-`event_id` violation as already replayed, so
+  it needs only the `INSERT` grant and is idempotent.
+  `tests/test_audit_failure_does_not_mask_403.py` proves a stubbed failure, a real
+  `REVOKE INSERT` with the fallback line, the replay, and replay twice.
 
 `SITE_IP_HASH_KEY` (legacy alias `AUDIT_IP_SALT`) keys the digest;
 `IAM_STUB_SECRET` is the root key of the stub
@@ -96,6 +105,8 @@ repository.
 | `SITE_APP_ROLE` | production | runtime login; startup asserts current_user matches and has no audit UPDATE/DELETE/TRUNCATE |
 | `SITE_ALLOW_OWNER_LOGIN` | no | `1` allows a development owner connection outside production |
 | `SITE_MEDIA_ROOT` | no | directory for uploaded media (default `var/media`) |
+| `SITE_AUDIT_FALLBACK_PATH` | no | append-only JSONL fallback for deny records when the DB sink fails (default `audit_fallback.jsonl`) |
+| `SITE_AUDIT_REPLAY_SECONDS` | no | replay interval for the fallback channel (default `60`) |
 
 Startup fails fast when `SITE_DB_URL`, `SITE_IP_HASH_KEY` or `IAM_STUB_SECRET` is
 missing; the error names the variable and never prints its value. Production
@@ -151,8 +162,8 @@ Both DSNs are required together: when either one is missing, `tests/conftest.py:
 4. Run `python -m pytest -q`; fixtures create/drop the schema and role; `docs/verification.md` records `roles_before/after=[]` and `schemas_before/after=[]`.
 
 The commands above are the manual equivalent of the fixtures; `pytest` does
-not require the manual `CREATE SCHEMA` step. Recorded result: `85 passed in
-81.47s (0:01:21)`.
+not require the manual `CREATE SCHEMA` step. Recorded result: `88 passed in
+95.36s (0:01:35)`.
 
 Two offline paths; AC4 needs PostgreSQL, so no in-memory substitute is claimed:
 

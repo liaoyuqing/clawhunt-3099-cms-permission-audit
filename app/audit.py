@@ -1,4 +1,15 @@
-"""Audit recording helpers: canonical payload hashes and salted IP digests."""
+"""Audit recording for two ledgers, with a file fallback and replay.
+
+write_audit rows (ledger='write') are successful business writes: exactly one
+per write, counted by the AC3 invariant. deny_audit rows (ledger='deny') are
+refusals (403/404/409) with action='DENY' and a reason_code; they never count as
+writes and never satisfy the write invariant.
+
+When the database audit sink is unavailable the refusal is still decided (403),
+and the deny record is appended to an append-only JSONL fallback channel. A
+replay job (on startup and periodically) inserts those records later; the
+unique event_id makes replay idempotent.
+"""
 
 from __future__ import annotations
 
@@ -6,9 +17,15 @@ import hashlib
 import hmac
 import json
 import logging
+import os
+import threading
+import uuid
+from datetime import datetime
+from pathlib import Path
 
-from fastapi import Request
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
+from sqlalchemy import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.iam import Principal
@@ -21,17 +38,44 @@ logger = logging.getLogger(__name__)
 # counter is exported for log scraping and is asserted by the 403 tests.
 AUDIT_WRITE_FAILURES = {"total": 0}
 
+LEDGER_WRITE = "write"
+LEDGER_DENY = "deny"
+DENY_ACTION = "DENY"
+
+_FALLBACK_LOCK = threading.Lock()
+
 
 def audit_count_ok(count: int) -> bool:
-    """The commit guard accepts exactly one audit row per write request."""
+    """The commit guard accepts exactly one *write* audit row per write request."""
     return count == 1
 
 
-def audit_writes(request: Request) -> int:
-    state = request.scope.get("state") or {}
+def _state_get(request: Request, key: str, default=0):
+    state = request.scope.setdefault("state", {})
     if isinstance(state, dict):
-        return int(state.get("audit_writes", 0))
-    return int(getattr(state, "audit_writes", 0))
+        return state.get(key, default)
+    return getattr(state, key, default)
+
+
+def _state_set(request: Request, key: str, value) -> None:
+    state = request.scope.setdefault("state", {})
+    if isinstance(state, dict):
+        state[key] = value
+    else:
+        setattr(state, key, value)
+
+
+def audit_writes(request: Request) -> int:
+    """Number of *successful-write* audit rows in this request (AC3 ledger)."""
+    return int(_state_get(request, "audit_writes", 0))
+
+
+def audit_denies(request: Request) -> int:
+    return int(_state_get(request, "audit_denies", 0))
+
+
+def audit_rows_written(request: Request) -> int:
+    return int(_state_get(request, "audit_rows", 0))
 
 
 def require_audit_invariant(request: Request, count: int | None = None) -> None:
@@ -44,13 +88,9 @@ def require_audit_invariant(request: Request, count: int | None = None) -> None:
 
 
 def note_audit_write_failure(request: Request, exc: BaseException) -> None:
-    """Degrade traceability only: the 403 decision stands, the audit row may not."""
+    """Degrade traceability only: the decision stands, the row is in the fallback."""
     AUDIT_WRITE_FAILURES["total"] += 1
-    state = request.scope.setdefault("state", {})
-    if isinstance(state, dict):
-        state["audit_write_failed"] = True
-    else:
-        setattr(state, "audit_write_failed", True)
+    _state_set(request, "audit_write_failed", True)
     logger.warning("audit write failed: %s: %s", type(exc).__name__, exc)
 
 
@@ -58,6 +98,115 @@ def commit_with_audit_check(session: Session, request: Request) -> None:
     """Check the invariant before commit; a violation rolls back via get_session."""
     require_audit_invariant(request)
     session.commit()
+
+
+def _fallback_path(settings) -> Path:
+    raw = getattr(settings, "audit_fallback_path", "") or "audit_fallback.jsonl"
+    return Path(raw)
+
+
+def fallback_record(values: dict, exc: BaseException) -> dict:
+    """The JSONL record: hashes only, never a body, token or contact field."""
+    record = dict(values)
+    created_at = record.get("created_at")
+    if isinstance(created_at, datetime):
+        record["created_at"] = created_at.isoformat()
+    record["fallback_reason"] = type(exc).__name__
+    record["fallback_recorded_at"] = datetime.utcnow().isoformat() + "Z"
+    return record
+
+
+def append_fallback(settings, values: dict, exc: BaseException) -> None:
+    """Append one deny record to the local fallback channel (best effort)."""
+    path = _fallback_path(settings)
+    record = fallback_record(values, exc)
+    line = json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with _FALLBACK_LOCK:
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(line)
+                handle.flush()
+                os.fsync(handle.fileno())
+    except Exception as fallback_error:  # pragma: no cover - disk failure is terminal
+        logger.error("audit fallback channel unavailable: %s: %s", type(fallback_error).__name__, fallback_error)
+
+
+def append_pending_fallback(settings, session: Session, exc: BaseException) -> None:
+    """Copy any pending audit rows to the fallback file before a failed rollback."""
+    for obj in list(getattr(session, "new", ())):
+        if not isinstance(obj, SiteAuditLog):
+            continue
+        values = {column.name: getattr(obj, column.name) for column in obj.__table__.columns if column.name != "id"}
+        append_fallback(settings, values, exc)
+
+
+def replay_audit_fallback(session: Session, settings) -> int:
+    """Insert fallback records into site_audit_log; event_id makes it idempotent.
+
+    A plain INSERT is used on purpose: PostgreSQL evaluates ON CONFLICT arbiter
+    inference with SELECT privilege, which the append-only app role does not
+    hold. A unique violation on event_id means the record was already replayed,
+    so it is skipped inside a savepoint and the run continues.
+    """
+    path = _fallback_path(settings)
+    if not path.exists():
+        return 0
+    with _FALLBACK_LOCK:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        remaining: list[str] = []
+        inserted = 0
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                remaining.append(line)
+                continue
+            record.pop("fallback_reason", None)
+            record.pop("fallback_recorded_at", None)
+            created_at = record.get("created_at")
+            if isinstance(created_at, str):
+                try:
+                    record["created_at"] = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+                except ValueError:
+                    record.pop("created_at", None)
+            allowed = {
+                "event_id",
+                "ledger",
+                "org_id",
+                "site_id",
+                "actor_id",
+                "action",
+                "target_type",
+                "target_id",
+                "before_hash",
+                "after_hash",
+                "ip_hash",
+                "result",
+                "reason_code",
+                "self_review",
+                "created_at",
+            }
+            payload = {key: value for key, value in record.items() if key in allowed}
+            if not payload.get("event_id"):
+                continue
+            try:
+                with session.begin_nested():
+                    session.execute(insert(SiteAuditLog).values(**payload))
+                inserted += 1
+            except IntegrityError:
+                # event_id is already in the ledger: replay is idempotent.
+                continue
+        session.commit()
+        if remaining:
+            tmp = path.with_suffix(path.suffix + ".tmp")
+            tmp.write_text("\n".join(remaining) + "\n", encoding="utf-8")
+            os.replace(tmp, path)
+        else:
+            path.unlink(missing_ok=True)
+        return inserted
 
 
 # Audit payloads are projections, not copies of the business row. Only these
@@ -149,28 +298,42 @@ def record_audit(
 ) -> SiteAuditLog:
     settings = request.app.state.settings
     client_host = request.client.host if request.client else None
-    # before_hash/after_hash are digests of the whitelisted projection built by
-    # audit_payload(): a free-text body contributes its sha256 plus its length,
-    # never the text itself, and contact details are dropped before hashing.
-    row = SiteAuditLog(
-        org_id=principal.org_id,
-        site_id=principal.site_id,
-        actor_id=principal.user_id,
-        action=action,
-        target_type=target_type,
-        target_id=str(target_id),
-        before_hash=payload_hash(before),
-        after_hash=payload_hash(after),
-        ip_hash=ip_digest(client_host, settings.audit_ip_salt),
-        result=result,
-        reason_code=reason_code,
-        self_review=self_review,
-    )
+    ledger = LEDGER_WRITE if result == "ok" else LEDGER_DENY
+    stored_action = action if ledger == LEDGER_WRITE else DENY_ACTION
+    stored_reason = reason_code
+    if ledger == LEDGER_DENY and stored_reason is None:
+        stored_reason = "forbidden" if result == "denied" else "not_found"
+    values = {
+        "event_id": uuid.uuid4().hex,
+        "ledger": ledger,
+        "org_id": principal.org_id,
+        "site_id": principal.site_id,
+        "actor_id": principal.user_id,
+        "action": stored_action,
+        "target_type": target_type,
+        "target_id": str(target_id),
+        # before_hash/after_hash are digests of the whitelisted projection built by
+        # audit_payload(): a free-text body contributes its sha256 plus its length,
+        # never the text itself, and contact details are dropped before hashing.
+        "before_hash": payload_hash(before),
+        "after_hash": payload_hash(after),
+        "ip_hash": ip_digest(client_host, settings.audit_ip_salt),
+        "result": result,
+        "reason_code": stored_reason,
+        "self_review": self_review,
+    }
+    row = SiteAuditLog(**values)
     session.add(row)
-    session.flush()
-    state = request.scope.setdefault("state", {})
-    if isinstance(state, dict):
-        state["audit_writes"] = int(state.get("audit_writes", 0)) + 1
+    try:
+        session.flush()
+    except Exception as exc:
+        # The refusal must still leave a trace: append to the fallback channel
+        # and let the caller keep the authorization verdict; replay restores it.
+        append_fallback(settings, values, exc)
+        raise
+    _state_set(request, "audit_rows", audit_rows_written(request) + 1)
+    if ledger == LEDGER_WRITE:
+        _state_set(request, "audit_writes", audit_writes(request) + 1)
     else:
-        setattr(state, "audit_writes", int(getattr(state, "audit_writes", 0)) + 1)
+        _state_set(request, "audit_denies", audit_denies(request) + 1)
     return row

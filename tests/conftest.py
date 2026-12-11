@@ -138,6 +138,7 @@ def build_client(app_role, app_engine, schema, tmp_path):
             iam_stub_enabled=True,
             environment="test",
             media_root=str(media_root),
+            audit_fallback_path=str(tmp_path / "audit_fallback.jsonl"),
             app_role=app_role[0],
         ).validate()
         app = create_app(

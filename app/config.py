@@ -40,6 +40,8 @@ class Settings:
     max_upload_bytes: int = 5 * 1024 * 1024
     app_role: str | None = None
     allow_owner_login: bool = False
+    audit_fallback_path: str = "audit_fallback.jsonl"
+    audit_replay_seconds: int = 60
 
     def validate(self) -> "Settings":
         if not self.database_url:
@@ -54,6 +56,8 @@ class Settings:
             raise ConfigError("the IAM stub must be disabled in production")
         if self.environment == "production" and not self.app_role:
             raise ConfigError("SITE_APP_ROLE is required in production")
+        if self.audit_replay_seconds < 1:
+            raise ConfigError("SITE_AUDIT_REPLAY_SECONDS must be a positive integer")
         return self
 
 
@@ -71,5 +75,7 @@ def load_settings() -> Settings:
         media_root=os.environ.get("SITE_MEDIA_ROOT", "var/media"),
         app_role=os.environ.get("SITE_APP_ROLE") or None,
         allow_owner_login=_flag("SITE_ALLOW_OWNER_LOGIN", False),
+        audit_fallback_path=os.environ.get("SITE_AUDIT_FALLBACK_PATH", "audit_fallback.jsonl"),
+        audit_replay_seconds=int(os.environ.get("SITE_AUDIT_REPLAY_SECONDS", "60")),
     )
     return settings.validate()

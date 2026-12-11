@@ -42,8 +42,20 @@ def unique_slug(prefix: str = "item") -> str:
     return prefix + "-" + uuid.uuid4().hex[:10]
 
 
-def audit_rows(engine, action: str | None = None, target_id: str | None = None) -> list[dict]:
-    sql = "SELECT actor_id, action, target_type, target_id, before_hash, after_hash, ip_hash, result, reason_code, self_review FROM site_audit_log"
+AUDIT_COLUMNS = (
+    "ledger, event_id, actor_id, action, target_type, target_id,"
+    " before_hash, after_hash, ip_hash, result, reason_code, self_review"
+)
+
+
+def audit_rows(
+    engine,
+    action: str | None = None,
+    target_id: str | None = None,
+    ledger: str | None = None,
+    reason_code: str | None = None,
+) -> list[dict]:
+    sql = "SELECT " + AUDIT_COLUMNS + " FROM site_audit_log"
     clauses = []
     params: dict = {}
     if action:
@@ -52,6 +64,12 @@ def audit_rows(engine, action: str | None = None, target_id: str | None = None) 
     if target_id is not None:
         clauses.append("target_id = :target_id")
         params["target_id"] = target_id
+    if ledger:
+        clauses.append("ledger = :ledger")
+        params["ledger"] = ledger
+    if reason_code:
+        clauses.append("reason_code = :reason_code")
+        params["reason_code"] = reason_code
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
     sql += " ORDER BY created_at DESC"
@@ -60,11 +78,30 @@ def audit_rows(engine, action: str | None = None, target_id: str | None = None) 
 
 
 def audit_count(engine, action: str | None = None) -> int:
-    sql = "SELECT count(*) FROM site_audit_log"
+    """Count write-ledger rows only: a refusal never counts as a write."""
+    sql = "SELECT count(*) FROM site_audit_log WHERE ledger = 'write'"
     params: dict = {}
     if action:
-        sql += " WHERE action = :action"
+        sql += " AND action = :action"
         params["action"] = action
+    with engine.connect() as conn:
+        return int(conn.execute(text(sql), params).scalar_one())
+
+
+def audit_deny_rows(
+    engine,
+    reason_code: str | None = None,
+    target_id: str | None = None,
+) -> list[dict]:
+    return audit_rows(engine, action="DENY", target_id=target_id, ledger="deny", reason_code=reason_code)
+
+
+def audit_deny_count(engine, reason_code: str | None = None) -> int:
+    sql = "SELECT count(*) FROM site_audit_log WHERE ledger = 'deny'"
+    params: dict = {}
+    if reason_code:
+        sql += " AND reason_code = :reason_code"
+        params["reason_code"] = reason_code
     with engine.connect() as conn:
         return int(conn.execute(text(sql), params).scalar_one())
 

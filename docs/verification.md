@@ -6,9 +6,9 @@ Recorded on the delivery host, PostgreSQL 16.16, Python 3.11.9, pytest 8.4.2.
 
 ```
 $ python -m pytest -q
-........................................................................ [ 84%]
-.............                                                            [100%]
-85 passed in 81.47s (0:01:21)
+........................................................................ [ 81%]
+................                                                         [100%]
+88 passed in 95.36s (0:01:35)
 ```
 
 `SITE_TEST_ADMIN_DB_URL` creates and drops each throwaway schema; the suite also
@@ -41,14 +41,24 @@ OFFLINE_SELFCHECK_EXIT=0
 | --- | --- | --- |
 | AC1 | editor approve/reject returns 403 for own, other editor's and published versions | `tests/test_ac1_editor_cannot_approve.py` |
 | AC2 | self review blocked unless allowed; admin not exempt | `tests/test_ac2_self_review.py` |
-| AC3 | every write that reaches the business layer appends exactly one audit row (`ok`/NULL, `denied`/`forbidden`, `rejected`/`not_found|conflict|invalid_state`); a 422 lands in `site_request_reject`, not in the trail | `tests/test_ac3_audit_coverage.py`, `tests/test_ac3_rejections.py` |
+| AC3 | successful writes append exactly one write-ledger row (`ledger='write'`, `result='ok'`, NULL reason); 403/404/409 append one deny-ledger row (`ledger='deny'`, `action='DENY'`, `reason_code`), never counted as writes; a 422 enters neither ledger and lands in `site_request_reject` | `tests/test_ac3_audit_coverage.py`, `tests/test_ac3_rejections.py`, `tests/test_audit_ledgers.py` |
 | AC4 | runtime role can INSERT only and cannot SELECT/UPDATE/DELETE/TRUNCATE audit rows; public schema is closed | `tests/test_ac4_db_privileges.py` |
 
-Layering: `tests/test_ac3_rejections.py` proves a 422 appends no audit row and one
-`site_request_reject` row (`reason_code='invalid_request'`), while 404, 409 and 409
-invalid-state append one `result='rejected'` row with `not_found`, `conflict` and
-`invalid_state`, a 403 appends `denied`/`forbidden`, and a successful write carries
-NULL. `ck_site_audit_log_reason` restricts the column to those codes or NULL.
+Two ledgers: `tests/test_audit_ledgers.py` proves a successful write adds one
+write-ledger row and no deny row, a refusal adds one deny-ledger row
+(`action='DENY'`) and no write row, and a 422 adds neither while still appending
+one `site_request_reject` row (`reason_code='invalid_request'`).
+`tests/test_ac3_rejections.py` covers 404/409/409-invalid-state -> deny rows with
+`not_found`, `conflict` and `invalid_state`, and 403 -> `forbidden`.
+`ck_site_audit_log_reason` restricts the column to those codes or NULL and
+`ck_site_audit_log_ledger` restricts the ledger to `write`/`deny`.
+
+Fallback and replay: when the deny INSERT fails the refusal keeps its status and
+the record is appended to `SITE_AUDIT_FALLBACK_PATH`; the startup/periodic replay
+inserts it and treats a duplicate `event_id` as already replayed.
+`tests/test_audit_failure_does_not_mask_403.py` proves the stubbed failure, a real
+`REVOKE INSERT` that still returns 403 with `X-Audit-Trail: write-failed` plus the
+fallback line, and an idempotent replay.
 
 Role-derived token keys: `tests/test_hmac_mechanism.py` proves
 `role_key(root, role) = hmac(root, role)` differs per role and that a token whose
@@ -88,8 +98,8 @@ CREATE privilege on the schema.
 ## Transaction boundary
 
 `app/deps.py` obtains one `Session` per request. Successful routes add their
-business rows and the audit row to that session and commit once. For a 403,
-`app/permissions.py` only adds and flushes the `result='denied'` row before
+business rows and the single write-ledger row to that session and commit once.
+For a 403, `app/permissions.py` only adds and flushes the deny-ledger row before
 raising; `get_session` commits that same session during dependency teardown.
 `tests/test_transaction_boundary.py` opens an explicit `engine.begin()`
 transaction, calls `record_audit`, raises a simulated 403 inside the
