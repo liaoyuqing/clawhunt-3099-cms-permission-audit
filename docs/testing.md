@@ -35,7 +35,7 @@ is stored in the repository: compose refuses to start when a variable is unset.
 
 ```bash
 export POSTGRES_PASSWORD=<password for the throwaway cluster>
-export AUDIT_IP_SALT=<random hex>
+export SITE_IP_HASH_KEY=<random hex>
 export IAM_STUB_SECRET=<another random hex>
 
 docker compose up -d
@@ -78,7 +78,7 @@ The script performs exactly the manual DBA steps:
 4. `python -m ops.grant_app_role --role site_app --schema site`, which only
    grants; it never creates or changes a password, and exits 2 when the role is
    missing.
-5. Write `SITE_TEST_ADMIN_DB_URL`, `SITE_TEST_DB_URL`, `AUDIT_IP_SALT` and
+5. Write `SITE_TEST_ADMIN_DB_URL`, `SITE_TEST_DB_URL`, `SITE_IP_HASH_KEY` and
    `IAM_STUB_SECRET` to `.env.test`.
 
 ## Option C: CI
@@ -98,7 +98,7 @@ services:
 env:
   SITE_TEST_ADMIN_DB_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/postgres
   SITE_TEST_DB_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/postgres
-  AUDIT_IP_SALT: ${AUDIT_IP_SALT}
+  SITE_IP_HASH_KEY: ${SITE_IP_HASH_KEY}
   IAM_STUB_SECRET: ${IAM_STUB_SECRET}
 script: python -m pytest -q
 ```
@@ -174,6 +174,8 @@ missing it prints one hint and the database-backed tests skip, they never fail.
 | `tests/test_unit_offline.py` | 10 | pure logic: matrix, 403 body, self-review, digest, audit count, settings |
 | `tests/test_admin_scope.py` | 2 | `site_admin` holds all 12 actions (editing included) and can create a draft |
 | `tests/test_audit_payload_privacy.py` | 3 | audit digests cover a whitelist; bodies, e-mails and phone numbers never enter |
+| `tests/test_audit_failure_does_not_mask_403.py` | 2 | a stubbed or revoked audit INSERT still returns 403 with `X-Audit-Trail: write-failed`, never 500 |
+| `tests/test_ip_hash_key_management.py` | 2 | the HMAC key is environment-only (legacy alias accepted); startup fails without it |
 
 ## Cleanup after a manual run
 
@@ -192,9 +194,9 @@ PostgreSQL 16.16, Python 3.11.9, pytest 8.4.2, one script run, exit code 0:
 
 ```
 $ python -m pytest -q
-........................................................................ [ 88%]
-.........                                                                [100%]
-81 passed in 71.34s (0:01:11)
+........................................................................ [ 84%]
+.............                                                            [100%]
+85 passed in 81.47s (0:01:21)
 ```
 
 The single warning is a Starlette deprecation notice about the bundled test

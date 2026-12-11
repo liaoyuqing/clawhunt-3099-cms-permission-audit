@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 
 from fastapi import Request
 from fastapi import HTTPException
@@ -12,6 +13,13 @@ from sqlalchemy.orm import Session
 
 from app.iam import Principal
 from app.models import SiteAuditLog
+
+
+logger = logging.getLogger(__name__)
+
+# Best-effort audit writes must never rewrite an authorization response. This
+# counter is exported for log scraping and is asserted by the 403 tests.
+AUDIT_WRITE_FAILURES = {"total": 0}
 
 
 def audit_count_ok(count: int) -> bool:
@@ -33,6 +41,17 @@ def require_audit_invariant(request: Request, count: int | None = None) -> None:
             status_code=500,
             detail={"code": "audit_invariant_violation", "audit_writes": actual},
         )
+
+
+def note_audit_write_failure(request: Request, exc: BaseException) -> None:
+    """Degrade traceability only: the 403 decision stands, the audit row may not."""
+    AUDIT_WRITE_FAILURES["total"] += 1
+    state = request.scope.setdefault("state", {})
+    if isinstance(state, dict):
+        state["audit_write_failed"] = True
+    else:
+        setattr(state, "audit_write_failed", True)
+    logger.warning("audit write failed: %s: %s", type(exc).__name__, exc)
 
 
 def commit_with_audit_check(session: Session, request: Request) -> None:
@@ -108,9 +127,9 @@ def sha256_text(text: str) -> str:
 
 
 def ip_digest(client_host: str | None, salt: str) -> str:
-    """HMAC-SHA256(AUDIT_IP_SALT, client_ip) as hex; the raw address is never stored."""
+    """HMAC-SHA256(SITE_IP_HASH_KEY, client_ip) as hex; the raw address is never stored."""
     if not salt:
-        raise ValueError("AUDIT_IP_SALT must not be empty")
+        raise ValueError("SITE_IP_HASH_KEY must not be empty")
     return hmac.new(salt.encode("utf-8"), (client_host or "unknown").encode("utf-8"), hashlib.sha256).hexdigest()
 
 

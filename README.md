@@ -38,17 +38,30 @@ which target.
   UPDATE, DELETE, TRUNCATE and DDL with SQLSTATE 42501 (AC4), so `ip_hash` is
   write-only for the application and cannot be exported through the app role.
 
-- `ip_hash` stores `HMAC-SHA256(AUDIT_IP_SALT, client address)` as 64 hex
+- `ip_hash` stores `HMAC-SHA256(SITE_IP_HASH_KEY, client address)` as 64 hex
   characters (`app/audit.py::ip_digest`). The trail can group requests from one
-  client without storing an address, and a different salt gives a different
-  digest. The column is write-only for the application role, so neither the
-  digest nor the address can be exported through the API.
+  client without storing an address. The key is read from the environment only:
+  it never enters the database, a log line or the repository, and startup fails
+  when it is missing. This is pseudonymisation, not anonymisation: rows written
+  under one key are linkable while different keys separate deployments.
+  Rotating the key is a one-line environment change; rows written before and
+  after the switch cannot be joined, and a temporary offline dual-key analysis
+  is the only bridge (no runtime path holds two keys). The column is write-only
+  for the application role, so neither digest nor address leaves through the API.
 - `site_audit_log.result` is an audit column beyond the requirement
   (`ok` / `denied` / `rejected`). The migration constrains it with
   `ck_site_audit_log_result` and no route updates a stored row, so the column
   stays append-only like the rest of the table.
+- A 403 is decided before the audit INSERT is attempted. If the sink is
+  unavailable (database down, `INSERT` revoked, a stubbed failure), the response
+  still carries 403 with `reason_code="forbidden"` plus the header
+  `X-Audit-Trail: write-failed`; the failure is counted in
+  `app.audit.AUDIT_WRITE_FAILURES` and logged as a WARNING, never converted into
+  a 500. `tests/test_audit_failure_does_not_mask_403.py` proves both the stubbed
+  failure and a real `REVOKE INSERT`.
 
-`AUDIT_IP_SALT` keys the digest; `IAM_STUB_SECRET` is the root key of the stub
+`SITE_IP_HASH_KEY` (legacy alias `AUDIT_IP_SALT`) keys the digest;
+`IAM_STUB_SECRET` is the root key of the stub
 token, and the signing key is derived per role as `hmac(root, role)`: it is
 derived, not shared, so rewriting the `role` claim of a token breaks the
 signature. Both compare with `hmac.compare_digest`.
@@ -76,7 +89,7 @@ repository.
 | --- | --- | --- |
 | `SITE_DB_URL` | yes | PostgreSQL DSN used by the migration owner and, in this demo, the API |
 | `SITE_DB_SCHEMA` | no | schema that holds the tables (default `public`) |
-| `AUDIT_IP_SALT` | yes | HMAC key for the digest stored in `ip_hash`; the raw address is never written |
+| `SITE_IP_HASH_KEY` | yes | HMAC key for the digest stored in `ip_hash`; env-only, never stored or logged. Legacy alias `AUDIT_IP_SALT` |
 | `IAM_STUB_ENABLED` | no | signed-token stub, default on outside production |
 | `IAM_STUB_SECRET` | yes | HMAC key for `X-IAM-Token`; no default |
 | `SITE_ALLOW_SELF_REVIEW` | no | `1` lets a reviewer approve their own version |
@@ -84,7 +97,7 @@ repository.
 | `SITE_ALLOW_OWNER_LOGIN` | no | `1` allows a development owner connection outside production |
 | `SITE_MEDIA_ROOT` | no | directory for uploaded media (default `var/media`) |
 
-Startup fails fast when `SITE_DB_URL`, `AUDIT_IP_SALT` or `IAM_STUB_SECRET` is
+Startup fails fast when `SITE_DB_URL`, `SITE_IP_HASH_KEY` or `IAM_STUB_SECRET` is
 missing; the error names the variable and never prints its value. Production
 startup also fails when `SITE_ENV=production` and the IAM stub is still enabled;
 production requires `SITE_APP_ROLE`, and startup asserts that role cannot mutate
@@ -99,7 +112,7 @@ pip install -r requirements.txt
 
 export SITE_DB_URL
 export SITE_DB_SCHEMA=site
-export AUDIT_IP_SALT
+export SITE_IP_HASH_KEY
 export IAM_STUB_SECRET
 
 alembic upgrade head
@@ -138,8 +151,8 @@ Both DSNs are required together: when either one is missing, `tests/conftest.py:
 4. Run `python -m pytest -q`; fixtures create/drop the schema and role; `docs/verification.md` records `roles_before/after=[]` and `schemas_before/after=[]`.
 
 The commands above are the manual equivalent of the fixtures; `pytest` does
-not require the manual `CREATE SCHEMA` step. Recorded result: `81 passed in
-71.34s (0:01:11)`.
+not require the manual `CREATE SCHEMA` step. Recorded result: `85 passed in
+81.47s (0:01:21)`.
 
 Two offline paths; AC4 needs PostgreSQL, so no in-memory substitute is claimed:
 
@@ -165,7 +178,7 @@ plus a `tests` service that runs the whole suite against it. Three commands:
 ```bash
 export POSTGRES_PASSWORD=<throwaway cluster secret>
 export POSTGRES_APP_PASSWORD=<throwaway runtime login secret>
-export AUDIT_IP_SALT=<random hex>        # python -c "import secrets; print(secrets.token_hex(32))"
+export SITE_IP_HASH_KEY=<random hex>     # python -c "import secrets; print(secrets.token_hex(32))"
 export IAM_STUB_SECRET=<another random hex>
 ```
 

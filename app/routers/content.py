@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.audit import commit_with_audit_check, record_audit, sha256_text
+from app.audit import commit_with_audit_check, note_audit_write_failure, record_audit, sha256_text
 from app.models import ContentItem, ContentVersion, MediaAsset
 from app.permissions import Actions, require_site_permission
 from app.schemas import ContentCreate, ContentUpdate, ReviewNote, RollbackRequest
@@ -91,6 +91,7 @@ def _enforce_self_review(settings, version: ContentVersion, actor_id: str, *, re
         actor_id=actor_id,
     ):
         return version.submitted_by == actor_id
+    audit_failed = False
     try:
         record_audit(
             session,
@@ -105,7 +106,8 @@ def _enforce_self_review(settings, version: ContentVersion, actor_id: str, *, re
         )
     except Exception as exc:
         session.rollback()
-        raise HTTPException(status_code=500, detail={"code": "audit_write_failed"}) from exc
+        note_audit_write_failure(request, exc)
+        audit_failed = True
     raise HTTPException(
         status_code=403,
         detail={
@@ -113,6 +115,7 @@ def _enforce_self_review(settings, version: ContentVersion, actor_id: str, *, re
             "version_id": str(version.id),
             "hint": "a different reviewer must review this version, or the operator may enable SITE_ALLOW_SELF_REVIEW",
         },
+        headers={"X-Audit-Trail": "write-failed"} if audit_failed else None,
     )
 
 

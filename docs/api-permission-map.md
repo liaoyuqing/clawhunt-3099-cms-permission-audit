@@ -59,5 +59,5 @@ exactly once by the permission dependency and committed by the session teardown.
 
 `before_hash` / `after_hash` are SHA-256 digests of a canonical JSON document of
 the fields that changed, so the row proves an edit happened without storing the
-content itself. `ip_hash` is `HMAC-SHA256(AUDIT_IP_SALT, client_host)`; the raw address is
+content itself. `ip_hash` is `HMAC-SHA256(SITE_IP_HASH_KEY, client_host)`; the raw address is
 never persisted.

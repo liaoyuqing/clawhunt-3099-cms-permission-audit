@@ -7,7 +7,7 @@ import re
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app.audit import record_audit
+from app.audit import note_audit_write_failure, record_audit
 from app.deps import get_session
 from app.iam import Principal, get_principal
 
@@ -163,6 +163,7 @@ def require_site_permission(action: str):
         session: Session = Depends(get_session),
     ) -> Principal:
         if action not in permissions_for(principal.roles):
+            audit_failed = False
             if request.method in WRITE_METHODS:
                 target_type, target_id = denied_target(request, action)
                 try:
@@ -177,11 +178,15 @@ def require_site_permission(action: str):
                         reason_code="forbidden",
                     )
                 except Exception as exc:
+                    # The authorization verdict (403) is final; a failed audit
+                    # sink is a traceability incident, not a server error.
                     session.rollback()
-                    raise HTTPException(status_code=500, detail={"code": "audit_write_failed"}) from exc
+                    note_audit_write_failure(request, exc)
+                    audit_failed = True
             raise HTTPException(
                 status_code=403,
                 detail=denial_detail(action, principal.roles),
+                headers={"X-Audit-Trail": "write-failed"} if audit_failed else None,
             )
         return principal
 

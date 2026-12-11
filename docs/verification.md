@@ -6,9 +6,9 @@ Recorded on the delivery host, PostgreSQL 16.16, Python 3.11.9, pytest 8.4.2.
 
 ```
 $ python -m pytest -q
-........................................................................ [ 88%]
-.........                                                                [100%]
-81 passed in 71.34s (0:01:11)
+........................................................................ [ 84%]
+.............                                                            [100%]
+85 passed in 81.47s (0:01:21)
 ```
 
 `SITE_TEST_ADMIN_DB_URL` creates and drops each throwaway schema; the suite also

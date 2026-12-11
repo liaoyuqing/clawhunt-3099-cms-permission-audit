@@ -31,7 +31,7 @@ REQUIRED = (
     "DEV_DB_APP_ROLE",
     "DEV_DB_APP_SECRET",
 )
-GENERATED = ("AUDIT_IP_SALT", "IAM_STUB_SECRET")
+GENERATED = ("SITE_IP_HASH_KEY", "IAM_STUB_SECRET")
 
 
 def _require(name: str) -> str:
@@ -136,7 +136,8 @@ def provision(schema: str) -> dict[str, str]:
     values = {
         "SITE_TEST_ADMIN_DB_URL": _sqlalchemy(admin_dsn),
         "SITE_TEST_DB_URL": _sqlalchemy(_dsn(host, port, database, app_role, app_secret)),
-        "AUDIT_IP_SALT": os.environ.get("AUDIT_IP_SALT", "").strip() or secrets.token_hex(32),
+        "SITE_IP_HASH_KEY": (os.environ.get("SITE_IP_HASH_KEY") or os.environ.get("AUDIT_IP_SALT", "")).strip()
+        or secrets.token_hex(32),
         "IAM_STUB_SECRET": os.environ.get("IAM_STUB_SECRET", "").strip() or secrets.token_hex(32),
     }
     return values

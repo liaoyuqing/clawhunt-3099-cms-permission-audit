@@ -35,7 +35,8 @@ services:
       SITE_TEST_DB_NAME: ${POSTGRES_DB:-cms}
       SITE_TEST_DB_USER: ${POSTGRES_USER:-postgres}
       SITE_TEST_DB_PASSWORD: ${POSTGRES_PASSWORD}
-      AUDIT_IP_SALT: ${AUDIT_IP_SALT:?export AUDIT_IP_SALT first}
+      # Primary name; the legacy AUDIT_IP_SALT export is still accepted.
+      SITE_IP_HASH_KEY: ${SITE_IP_HASH_KEY:-${AUDIT_IP_SALT:?export SITE_IP_HASH_KEY first}}
       IAM_STUB_SECRET: ${IAM_STUB_SECRET:?export IAM_STUB_SECRET first}
     volumes:
       - .:/app

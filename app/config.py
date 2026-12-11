@@ -45,7 +45,7 @@ class Settings:
         if not self.database_url:
             raise ConfigError("SITE_DB_URL is required")
         if not self.audit_ip_salt:
-            raise ConfigError("AUDIT_IP_SALT is required")
+            raise ConfigError("SITE_IP_HASH_KEY (legacy alias AUDIT_IP_SALT) is required")
         if not self.iam_stub_secret:
             raise ConfigError("IAM_STUB_SECRET is required")
         if not _SCHEMA.match(self.db_schema):
@@ -60,7 +60,9 @@ class Settings:
 def load_settings() -> Settings:
     settings = Settings(
         database_url=os.environ.get("SITE_DB_URL", ""),
-        audit_ip_salt=os.environ.get("AUDIT_IP_SALT", ""),
+        # The HMAC key never enters the repo, the database, logs or the response:
+        # it is read once from the environment, with the old name still accepted.
+        audit_ip_salt=os.environ.get("SITE_IP_HASH_KEY") or os.environ.get("AUDIT_IP_SALT", ""),
         iam_stub_secret=os.environ.get("IAM_STUB_SECRET", ""),
         db_schema=os.environ.get("SITE_DB_SCHEMA", "public").strip() or "public",
         allow_self_review=_flag("SITE_ALLOW_SELF_REVIEW", False),

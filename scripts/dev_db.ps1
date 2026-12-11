@@ -17,4 +17,4 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Get-Content .env.test | ForEach-Object {
     if ($_ -match '^([A-Z0-9_]+)=(.*)$') { Set-Item -Path ('env:' + $matches[1]) -Value $matches[2] }
 }
-Write-Host 'exported SITE_TEST_ADMIN_DB_URL / SITE_TEST_DB_URL / AUDIT_IP_SALT / IAM_STUB_SECRET into this session'
+Write-Host 'exported SITE_TEST_ADMIN_DB_URL / SITE_TEST_DB_URL / SITE_IP_HASH_KEY / IAM_STUB_SECRET into this session'
