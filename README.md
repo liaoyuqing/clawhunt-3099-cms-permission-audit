@@ -138,8 +138,8 @@ Both DSNs are required together: when either one is missing, `tests/conftest.py:
 4. Run `python -m pytest -q`; fixtures create/drop the schema and role; `docs/verification.md` records `roles_before/after=[]` and `schemas_before/after=[]`.
 
 The commands above are the manual equivalent of the fixtures; `pytest` does
-not require the manual `CREATE SCHEMA` step. Recorded result: `76 passed in
-69.64s (0:01:09)`.
+not require the manual `CREATE SCHEMA` step. Recorded result: `81 passed in
+71.34s (0:01:11)`.
 
 Two offline paths; AC4 needs PostgreSQL, so no in-memory substitute is claimed:
 
@@ -228,6 +228,9 @@ psql "$SITE_APP_DSN" -c "SELECT count(*) FROM site.site_audit_log"
 psql "$SITE_APP_DSN" -c "UPDATE site.site_audit_log SET action = 'changed'"
 # ERROR: permission denied for table site_audit_log (SQLSTATE 42501)
 ```
+
+The suite runs the same statements automatically: `python scripts/offline_tests.py
+--with-db` -> `25 passed` (four AC4 cases, including the 42501 assertion).
 
 The suite runs its API calls as this role, while a migration owner creates the
 throwaway schema and grants access to it:

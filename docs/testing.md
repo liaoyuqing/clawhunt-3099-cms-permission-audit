@@ -172,6 +172,8 @@ missing it prints one hint and the database-backed tests skip, they never fail.
 | `tests/test_acceptance_offline.py` | 4 | AC1-AC4 asserted from static logic without a server |
 | `tests/test_offline_selfcheck.py` | 1 | the offline self-check script passes |
 | `tests/test_unit_offline.py` | 10 | pure logic: matrix, 403 body, self-review, digest, audit count, settings |
+| `tests/test_admin_scope.py` | 2 | `site_admin` holds all 12 actions (editing included) and can create a draft |
+| `tests/test_audit_payload_privacy.py` | 3 | audit digests cover a whitelist; bodies, e-mails and phone numbers never enter |
 
 ## Cleanup after a manual run
 
@@ -190,9 +192,9 @@ PostgreSQL 16.16, Python 3.11.9, pytest 8.4.2, one script run, exit code 0:
 
 ```
 $ python -m pytest -q
-........................................................................ [ 94%]
-....                                                                     [100%]
-76 passed in 69.64s (0:01:09)
+........................................................................ [ 88%]
+.........                                                                [100%]
+81 passed in 71.34s (0:01:11)
 ```
 
 The single warning is a Starlette deprecation notice about the bundled test
@@ -203,7 +205,9 @@ Offline, with no DSN exported:
 
 ```
 $ python scripts/offline_tests.py
-21 passed in 0.45s
+21 passed in 0.28s
+$ python scripts/offline_tests.py --with-db
+25 passed in 5.71s
 $ python scripts/offline_selfcheck.py
 [offline-selfcheck] passed=6/6
 OFFLINE_SELFCHECK_EXIT=0

@@ -6,9 +6,9 @@ Recorded on the delivery host, PostgreSQL 16.16, Python 3.11.9, pytest 8.4.2.
 
 ```
 $ python -m pytest -q
-........................................................................ [ 94%]
-....                                                                     [100%]
-76 passed in 69.64s (0:01:09)
+........................................................................ [ 88%]
+.........                                                                [100%]
+81 passed in 71.34s (0:01:11)
 ```
 
 `SITE_TEST_ADMIN_DB_URL` creates and drops each throwaway schema; the suite also
@@ -20,9 +20,10 @@ with `DROP OWNED BY`/`DROP ROLE`. The AC4 cases reuse that session login.
 The offline checks need no database:
 
 ```
-$ python -m pytest -q tests/test_unit_offline.py tests/test_acceptance_offline.py tests/test_offline_selfcheck.py
-.....................                                                    [100%]
-21 passed in 0.20s
+$ python scripts/offline_tests.py
+21 passed in 0.28s
+$ python scripts/offline_tests.py --with-db
+25 passed in 5.71s
 $ python scripts/offline_selfcheck.py
 [offline-selfcheck] AC1 permission denial PASS
 [offline-selfcheck] AC2 self-review denial PASS
@@ -57,9 +58,13 @@ Privacy and the result column: `tests/test_ip_hash_privacy.py` proves the trail
 stores a 64-hex digest and that no raw client address reaches the table,
 `tests/test_audit_result_constraint.py` proves `ck_site_audit_log_result` rejects
 a value outside `ok`/`denied`/`rejected`, and `tests/test_unit_offline.py` checks the
-HMAC property of `ip_digest` without a database.
+HMAC property of `ip_digest` without a database. `app/audit.py::audit_payload`
+projects before/after states onto an 18-field whitelist (a body only contributes
+`body_sha256` + `body_len`); `tests/test_audit_payload_privacy.py` proves the
+audit rows contain no article text, e-mail address or phone number literal.
 
 Supporting suites: `tests/test_permission_matrix.py` (seed equals code),
+`tests/test_admin_scope.py` (site_admin holds all 12 actions and can draft),
 `tests/test_audit_api.py` (no audit route at all), `tests/test_auth_and_scope.py`
 (signed token, org/site isolation, response never exposes `ip_hash`),
 `tests/test_audit_guard.py` (commit guard rejects zero/two audit rows before commit),
