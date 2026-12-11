@@ -1,0 +1,1 @@
+"""Offline self-check package."""

@@ -1,0 +1,9 @@
+[project]
+name = "clawhunt-3099-cms-permission-audit"
+version = "1.0.0"
+description = "Role permissions and append-only audit trail for the site back office"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

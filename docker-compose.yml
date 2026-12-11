@@ -1,0 +1,45 @@
+# Reproducible PostgreSQL 16 for the acceptance suite.
+ # No credential is stored here: export POSTGRES_PASSWORD, POSTGRES_APP_PASSWORD
+ # and the two test secrets before you start the stack; compose refuses to
+ # start when one of them is unset.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cms}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?export POSTGRES_PASSWORD first}
+      # The runtime login created by ops/initdb/10-app-role.sh on first start.
+      APP_ROLE: ${POSTGRES_APP_USER:-site_app}
+      APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?export POSTGRES_APP_PASSWORD first}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-cms}"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./ops/initdb:/docker-entrypoint-initdb.d:ro
+
+  tests:
+    image: python:3.11-slim
+    working_dir: /app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SITE_TEST_DB_HOST: postgres
+      SITE_TEST_DB_PORT: "5432"
+      SITE_TEST_DB_NAME: ${POSTGRES_DB:-cms}
+      SITE_TEST_DB_USER: ${POSTGRES_USER:-postgres}
+      SITE_TEST_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      AUDIT_IP_SALT: ${AUDIT_IP_SALT:?export AUDIT_IP_SALT first}
+      IAM_STUB_SECRET: ${IAM_STUB_SECRET:?export IAM_STUB_SECRET first}
+    volumes:
+      - .:/app
+    command: ["sh", "-c", "pip install --disable-pip-version-check -q -r requirements.txt && python -m scripts.container_tests"]
+
+volumes:
+  pgdata:
