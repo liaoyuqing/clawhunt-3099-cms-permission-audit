@@ -1,0 +1,8 @@
+[offline-selfcheck] AC1 permission denial PASS
+[offline-selfcheck] AC2 self-review denial PASS
+[offline-selfcheck] AC3 one-row invariant PASS
+[offline-selfcheck] AC4 static privilege SQL PASS
+[offline-selfcheck] role matrix PASS
+[offline-selfcheck] IAM full HMAC PASS
+[offline-selfcheck] passed=6/6
+OFFLINE_SELFCHECK_EXIT=0

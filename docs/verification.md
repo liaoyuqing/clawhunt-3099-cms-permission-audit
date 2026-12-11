@@ -1,15 +1,20 @@
 # Verification notes
 
-Recorded on the delivery host, PostgreSQL 16.16, Python 3.11.9, pytest 8.4.2.
+Recorded on the delivery host, PostgreSQL 16, Python 3.11.16, pytest 8.4.2.
 
 ## Suite
 
 ```
 $ python -m pytest -q
-........................................................................ [ 81%]
-................                                                         [100%]
-88 passed in 83.04s (0:01:23)
+........................................................................ [ 55%]
+........ssss..............................................               [100%]
+126 passed, 4 skipped, 1 warning in 139.30s (0:02:19)
 ```
+
+130 tests are collected. The four skips are the POSIX mode-bit assertions in
+`tests/test_audit_fallback_permissions.py`, which cannot run on the Windows host;
+the same file passes 5/5 inside the Linux container recorded in
+`docs/checks/posix-fallback-evidence.txt`.
 
 `SITE_TEST_ADMIN_DB_URL` creates and drops each throwaway schema; the suite also
 creates a session-scoped `site_test_app_<uuid8>` login, grants it, and drops it
@@ -21,9 +26,9 @@ The offline checks need no database:
 
 ```
 $ python scripts/offline_tests.py
-21 passed in 0.28s
+27 passed in 0.37s
 $ python scripts/offline_tests.py --with-db
-25 passed in 5.71s
+31 passed in 7.58s
 $ python scripts/offline_selfcheck.py
 [offline-selfcheck] AC1 permission denial PASS
 [offline-selfcheck] AC2 self-review denial PASS
@@ -41,7 +46,7 @@ OFFLINE_SELFCHECK_EXIT=0
 | --- | --- | --- |
 | AC1 | editor approve/reject returns 403 for own, other editor's and published versions | `tests/test_ac1_editor_cannot_approve.py` |
 | AC2 | self review blocked unless allowed; admin not exempt | `tests/test_ac2_self_review.py` |
-| AC3 | successful writes append exactly one write-ledger row (`ledger='write'`, `result='ok'`, NULL reason); 403/404/409 append one deny-ledger row (`ledger='deny'`, `action='DENY'`, `reason_code`), never counted as writes; a 422 enters neither ledger and lands in `site_request_reject` | `tests/test_ac3_audit_coverage.py`, `tests/test_ac3_rejections.py`, `tests/test_audit_ledgers.py` |
+| AC3 | every admitted back-office write call appends exactly one audit row: a success a write-ledger row (`ledger='write'`, `result='ok'`, NULL reason), a 403/404/409 a deny-ledger row (`ledger='deny'`, `action='DENY'`, `reason_code`), never counted as a write; a 401, a 413 or a 422 never reaches the write layer and enters neither ledger, and a 422 lands in `site_request_reject` | `tests/test_ac3_one_row_per_call.py`, `tests/test_ac3_audit_coverage.py`, `tests/test_ac3_rejections.py`, `tests/test_audit_ledgers.py` |
 | AC4 | runtime role can INSERT only and cannot SELECT/UPDATE/DELETE/TRUNCATE audit rows; public schema is closed | `tests/test_ac4_db_privileges.py` |
 
 Two ledgers: `tests/test_audit_ledgers.py` proves a successful write adds one
@@ -59,6 +64,35 @@ inserts it and treats a duplicate `event_id` as already replayed.
 `tests/test_audit_failure_does_not_mask_403.py` proves the stubbed failure, a real
 `REVOKE INSERT` that still returns 403 with `X-Audit-Trail: write-failed` plus the
 fallback line, and an idempotent replay.
+
+One row per call: `tests/test_ac3_one_row_per_call.py` sends the 12 write
+endpoints once with permission and once without (24 calls), measures the table
+before and after, and asserts `rows == calls == 24`, split `write == 12` and
+`deny == 12`, so `write + deny == rows`. Two single-call checks assert that a
+success and a refusal each add exactly one row to exactly one ledger, and two
+more assert that a 422 (one `site_request_reject` row instead) and a 401 (no
+row at all) never reach the audit layer. The 24-call measurement starts after
+every fixture is seeded, so the seeding writes are excluded.
+
+Request size limits: `app/limits.py` answers 413 with
+`request_body_too_large` before routing, for a declared oversized
+`Content-Length` and for a chunked body that crosses the cap while streaming.
+`tests/test_body_caps_offline.py` drives the middleware directly (no database,
+no app) and asserts that the downstream app is never entered and that a body at
+the cap is replayed byte for byte; `tests/test_request_body_limit.py` asserts the
+413 response, the `limit_bytes` value and an unchanged audit row count for a
+declared, a chunked and an oversized media upload.
+
+Fallback file permissions: `app/secure_file.py` creates the fallback file with
+mode `0600` and re-tightens it on every append; the replay rewrite uses a
+`0600` temporary file and `os.replace`. On POSIX,
+`tests/test_audit_fallback_permissions.py` asserts the mode for a new file, for a
+pre-existing `0644` file and for the rewritten file, and that an appended record
+parses back with its `event_id` and `fallback_reason`.
+`scripts/check_fallback_mode.py` prints the three modes;
+`docs/checks/posix-fallback-evidence.txt` records
+`created_mode=0600`, `loose_before=0644`, `loose_after_open=0600`,
+`rewrite_mode=0600` and `5 passed` from the Linux container.
 
 Role-derived token keys: `tests/test_hmac_mechanism.py` proves
 `role_key(root, role) = hmac(root, role)` differs per role and that a token whose

@@ -68,6 +68,36 @@ which target.
   it needs only the `INSERT` grant and is idempotent.
   `tests/test_audit_failure_does_not_mask_403.py` proves a stubbed failure, a real
   `REVOKE INSERT` with the fallback line, the replay, and replay twice.
+  The file holds actor ids and denial reasons, so it is created owner-only:
+  `app/secure_file.py` opens it with mode `0600` and re-tightens the mode on every
+  append, and the replay rewrite keeps `0600` as well. On POSIX,
+  `tests/test_audit_fallback_permissions.py` asserts `0600` for a new file, for a
+  pre-existing `0644` file and for the rewritten file;
+  `scripts/check_fallback_mode.py` prints the same three modes and exits non-zero
+  when one differs (recorded Linux output in `docs/checks/posix-fallback-evidence.txt`).
+
+## Request size limits
+
+FastAPI parses a JSON or multipart body before any handler runs, so a size check
+inside the handler is too late for memory: the body is already buffered. Two caps
+close that gap:
+
+- `SITE_MAX_BODY_BYTES` (default 8 MiB) is enforced by
+  `app/limits.py::BodySizeLimitMiddleware` at the ASGI boundary. It rejects a
+  declared `Content-Length` above the cap and counts the bytes of a chunked body
+  while it streams, answering `413` with
+  `{"detail": {"code": "request_body_too_large", "limit_bytes": N}}` before the
+  application, the permission dependency or the audit layer is reached. Nothing
+  oversized is buffered, validated or hashed, and no audit row is written.
+- `SITE_MAX_UPLOAD_BYTES` (default 5 MiB) stays the per-file limit inside the
+  media upload route, which answers `413 media_too_large` after the body cap was
+  already satisfied.
+
+Startup refuses a configuration where the body cap is below the upload cap,
+because then no upload could ever pass. `tests/test_body_caps_offline.py` proves
+the configuration rules and the ASGI guard without a database;
+`tests/test_request_body_limit.py` proves the 413 response and the absent audit
+row through the real app for a declared, a chunked and a media body.
 
 `SITE_IP_HASH_KEY` (legacy alias `AUDIT_IP_SALT`) keys the digest;
 `IAM_STUB_SECRET` is the root key of the stub
@@ -105,6 +135,8 @@ repository.
 | `SITE_APP_ROLE` | production | runtime login; startup asserts current_user matches and has no audit UPDATE/DELETE/TRUNCATE |
 | `SITE_ALLOW_OWNER_LOGIN` | no | `1` allows a development owner connection outside production |
 | `SITE_MEDIA_ROOT` | no | directory for uploaded media (default `var/media`) |
+| `SITE_MAX_BODY_BYTES` | no | hard cap on any request body, checked before parsing (default `8388608`, 8 MiB) |
+| `SITE_MAX_UPLOAD_BYTES` | no | per-file media limit, must not exceed `SITE_MAX_BODY_BYTES` (default `5242880`, 5 MiB) |
 | `SITE_AUDIT_FALLBACK_PATH` | no | append-only JSONL fallback for deny records when the DB sink fails (default `audit_fallback.jsonl`) |
 | `SITE_AUDIT_REPLAY_SECONDS` | no | replay interval for the fallback channel (default `60`) |
 

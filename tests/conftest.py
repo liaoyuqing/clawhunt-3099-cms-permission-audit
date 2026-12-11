@@ -128,7 +128,15 @@ def build_client(app_role, app_engine, schema, tmp_path):
     media_root = tmp_path / "media"
     database_url = _app_url(*app_role)
 
-    def _build(*, allow_self_review: bool = False) -> TestClient:
+    def _build(
+        *,
+        allow_self_review: bool = False,
+        max_body_bytes: int | None = None,
+        max_upload_bytes: int | None = None,
+    ) -> TestClient:
+        body_cap = {} if max_body_bytes is None else {"max_body_bytes": max_body_bytes}
+        if max_upload_bytes is not None:
+            body_cap["max_upload_bytes"] = max_upload_bytes
         settings = Settings(
             database_url=database_url,
             db_schema=schema,
@@ -140,6 +148,7 @@ def build_client(app_role, app_engine, schema, tmp_path):
             media_root=str(media_root),
             audit_fallback_path=str(tmp_path / "audit_fallback.jsonl"),
             app_role=app_role[0],
+            **body_cap,
         ).validate()
         app = create_app(
             settings=settings,

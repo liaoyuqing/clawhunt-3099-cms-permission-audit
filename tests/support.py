@@ -88,6 +88,26 @@ def audit_count(engine, action: str | None = None) -> int:
         return int(conn.execute(text(sql), params).scalar_one())
 
 
+def audit_total_count(engine) -> int:
+    """Every audit row, both ledgers: AC3 counts one row per write call."""
+    with engine.connect() as conn:
+        return int(conn.execute(text("SELECT count(*) FROM site_audit_log")).scalar_one())
+
+
+def audit_ledger_counts(engine) -> dict:
+    with engine.connect() as conn:
+        rows = conn.execute(text("SELECT ledger, count(*) AS n FROM site_audit_log GROUP BY ledger")).mappings().all()
+    counts = {"write": 0, "deny": 0}
+    counts.update({str(row["ledger"]): int(row["n"]) for row in rows})
+    return counts
+
+
+def request_reject_count(engine) -> int:
+    """Rows in site_request_reject: requests stopped before the write layer (422)."""
+    with engine.connect() as conn:
+        return int(conn.execute(text("SELECT count(*) FROM site_request_reject")).scalar_one())
+
+
 def audit_deny_rows(
     engine,
     reason_code: str | None = None,

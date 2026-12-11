@@ -38,6 +38,9 @@ services:
       # Primary name; the legacy AUDIT_IP_SALT export is still accepted.
       SITE_IP_HASH_KEY: ${SITE_IP_HASH_KEY:-${AUDIT_IP_SALT:?export SITE_IP_HASH_KEY first}}
       IAM_STUB_SECRET: ${IAM_STUB_SECRET:?export IAM_STUB_SECRET first}
+      # Request-size caps: the body cap is checked before parsing (413 above it).
+      SITE_MAX_BODY_BYTES: ${SITE_MAX_BODY_BYTES:-8388608}
+      SITE_MAX_UPLOAD_BYTES: ${SITE_MAX_UPLOAD_BYTES:-5242880}
     volumes:
       - .:/app
     command: ["sh", "-c", "pip install --disable-pip-version-check -q -r requirements.txt && python -m scripts.container_tests"]

@@ -12,6 +12,7 @@ from sqlalchemy import text
 from app.audit import replay_audit_fallback
 from app.config import ConfigError, Settings, load_settings
 from app.db import make_engine, make_session_factory
+from app.limits import BodySizeLimitMiddleware
 from app.rejections import install_exception_handlers
 from app.routers import admin, content
 
@@ -96,6 +97,9 @@ def create_app(
     app.state.engine = engine or make_engine(settings.database_url, schema=settings.db_schema)
     _verify_runtime_role(settings, app.state.engine)
     app.state.session_factory = session_factory or make_session_factory(app.state.engine)
+    # Outermost layer: an oversized body is answered with 413 before FastAPI
+    # parses, validates or hashes anything, so it cannot exhaust memory first.
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_body_bytes)
     install_exception_handlers(app)
     app.include_router(content.router)
     app.include_router(admin.router)

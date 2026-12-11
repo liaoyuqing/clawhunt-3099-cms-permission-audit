@@ -2,7 +2,7 @@
 
 Two explicit paths:
 
-    python scripts/offline_tests.py            # 21 tests, no database
+    python scripts/offline_tests.py            # 27 tests, no database
     python scripts/offline_tests.py --with-db  # + tests/test_ac4_db_privileges.py (real PG)
 
 The default run never touches a database. `--with-db` adds the AC4 database
@@ -33,6 +33,9 @@ OFFLINE_TESTS = (
     "tests/test_hmac_mechanism.py",
     "tests/test_acceptance_offline.py",
     "tests/test_offline_selfcheck.py",
+    # The request-size caps and the 0600 constant are configuration, so they are
+    # provable without a database and run on every machine.
+    "tests/test_body_caps_offline.py",
 )
 
 DB_TESTS = ("tests/test_ac4_db_privileges.py",)

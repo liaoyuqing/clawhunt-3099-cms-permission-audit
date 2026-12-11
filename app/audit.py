@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from app.iam import Principal
 from app.models import SiteAuditLog
+from app.secure_file import open_private_append, write_private
 
 
 logger = logging.getLogger(__name__)
@@ -122,9 +123,10 @@ def append_fallback(settings, values: dict, exc: BaseException) -> None:
     record = fallback_record(values, exc)
     line = json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n"
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
         with _FALLBACK_LOCK:
-            with open(path, "a", encoding="utf-8") as handle:
+            # Owner-only on creation (0600) and re-tightened on every open: the
+            # records carry actor ids and denial reasons, not public data.
+            with open_private_append(path) as handle:
                 handle.write(line)
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -201,9 +203,7 @@ def replay_audit_fallback(session: Session, settings) -> int:
                 continue
         session.commit()
         if remaining:
-            tmp = path.with_suffix(path.suffix + ".tmp")
-            tmp.write_text("\n".join(remaining) + "\n", encoding="utf-8")
-            os.replace(tmp, path)
+            write_private(path, "\n".join(remaining) + "\n")
         else:
             path.unlink(missing_ok=True)
         return inserted

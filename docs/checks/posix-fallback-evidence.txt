@@ -1,0 +1,17 @@
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv
+--- fallback mode ---
+platform=posix
+expected_mode=0600
+created_mode=0600
+loose_before=0644
+loose_after_open=0600
+rewrite_mode=0600
+rewrite_content=kept
+FALLBACK_MODE_EXIT=0
+MODE_EXIT:0
+--- posix tests ---
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+5 passed, 1 warning in 0.34s
+PYTEST_EXIT:0

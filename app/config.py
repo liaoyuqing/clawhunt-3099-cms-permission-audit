@@ -38,6 +38,10 @@ class Settings:
     environment: str = "development"
     media_root: str = "var/media"
     max_upload_bytes: int = 5 * 1024 * 1024
+    # Hard cap on any request body, applied at the ASGI boundary before parsing,
+    # so an oversized upload is rejected before it can be buffered, validated or
+    # hashed. It must be at least max_upload_bytes or no upload could ever pass.
+    max_body_bytes: int = 8 * 1024 * 1024
     app_role: str | None = None
     allow_owner_login: bool = False
     audit_fallback_path: str = "audit_fallback.jsonl"
@@ -58,6 +62,10 @@ class Settings:
             raise ConfigError("SITE_APP_ROLE is required in production")
         if self.audit_replay_seconds < 1:
             raise ConfigError("SITE_AUDIT_REPLAY_SECONDS must be a positive integer")
+        if self.max_upload_bytes < 1:
+            raise ConfigError("SITE_MAX_UPLOAD_BYTES must be a positive integer")
+        if self.max_body_bytes < self.max_upload_bytes:
+            raise ConfigError("SITE_MAX_BODY_BYTES must be >= SITE_MAX_UPLOAD_BYTES, otherwise no upload can be sent")
         return self
 
 
@@ -73,6 +81,8 @@ def load_settings() -> Settings:
         iam_stub_enabled=_flag("IAM_STUB_ENABLED", True),
         environment=os.environ.get("SITE_ENV", "development").strip().lower(),
         media_root=os.environ.get("SITE_MEDIA_ROOT", "var/media"),
+        max_upload_bytes=int(os.environ.get("SITE_MAX_UPLOAD_BYTES", str(5 * 1024 * 1024))),
+        max_body_bytes=int(os.environ.get("SITE_MAX_BODY_BYTES", str(8 * 1024 * 1024))),
         app_role=os.environ.get("SITE_APP_ROLE") or None,
         allow_owner_login=_flag("SITE_ALLOW_OWNER_LOGIN", False),
         audit_fallback_path=os.environ.get("SITE_AUDIT_FALLBACK_PATH", "audit_fallback.jsonl"),
