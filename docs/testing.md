@@ -197,7 +197,7 @@ PostgreSQL 16.16, Python 3.11.9, pytest 8.4.2, one script run, exit code 0:
 $ python -m pytest -q
 ........................................................................ [ 81%]
 ................                                                         [100%]
-88 passed in 95.36s (0:01:35)
+88 passed in 83.04s (0:01:23)
 ```
 
 The single warning is a Starlette deprecation notice about the bundled test

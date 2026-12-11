@@ -163,7 +163,7 @@ Both DSNs are required together: when either one is missing, `tests/conftest.py:
 
 The commands above are the manual equivalent of the fixtures; `pytest` does
 not require the manual `CREATE SCHEMA` step. Recorded result: `88 passed in
-95.36s (0:01:35)`.
+83.04s (0:01:23)`.
 
 Two offline paths; AC4 needs PostgreSQL, so no in-memory substitute is claimed:
 
