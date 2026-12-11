@@ -103,19 +103,51 @@ env:
 script: python -m pytest -q
 ```
 
-## Offline subset
+## Offline subset: two explicit paths
 
-No database, no DSN:
+`scripts/offline_tests.py` pins `cwd` to the repository root, names each test
+file explicitly and forwards extra arguments to pytest, so the run does not
+depend on the caller directory, pytest rootdir discovery or
+`tests/__init__.py` import layout. Its exit code is pytest's exit code.
+
+### (a) No database: `21 passed`
+
+AC4 is a claim about PostgreSQL grants, so it cannot be verified here. This
+path only runs the database-free logic tests:
 
 ```bash
-python scripts/offline_tests.py          # standard entry point: pytest over the four offline files
-python scripts/offline_selfcheck.py      # static AC1-AC4 checks + role matrix + IAM HMAC
+python scripts/offline_tests.py
+# suite root: <repo>
+# running: ... -m pytest -q tests/test_unit_offline.py tests/test_hmac_mechanism.py tests/test_acceptance_offline.py tests/test_offline_selfcheck.py
+# 21 passed in 0.35s          exit 0
+python scripts/offline_selfcheck.py
+# AC1..AC4 static checks ... passed=6/6   exit 0
 ```
 
-`scripts/offline_tests.py` pins `cwd` to the repository root, names the four
-offline test files explicitly and forwards extra arguments to pytest, so the
-run does not depend on the caller directory, pytest rootdir discovery or
-`tests/__init__.py` import layout. Its exit code is pytest's exit code.
+`offline_selfcheck.py` item AC4 is a static scan of the grant/revoke SQL; it is
+a consistency check, **not** a privilege verification.
+
+### (b) With PostgreSQL: `25 passed`, including SQLSTATE 42501
+
+`--with-db` adds `tests/test_ac4_db_privileges.py` (4 tests). That suite creates
+a throwaway schema and login, applies `ops.grant_app_role`, then executes the
+real statements: `SELECT`/`UPDATE`/`DELETE`/`TRUNCATE` on `site_audit_log` must
+fail with `42501`, `INSERT` must succeed, and `UPDATE` must leave the existing
+rows unchanged.
+
+```bash
+# existing server: export SITE_TEST_ADMIN_DB_URL and SITE_TEST_DB_URL (see Option B)
+python scripts/offline_tests.py --with-db
+# mode: offline + database (AC4 privilege suite)
+# 25 passed in ...             exit 0
+#
+# docker compose equivalent:
+docker compose up -d
+docker compose run --rm tests python scripts/offline_tests.py --with-db
+```
+
+When `--with-db` is passed without the two DSNs the script prints which variable
+is missing and exits 2 instead of silently skipping AC4.
 
 `tests/conftest.py::db_selfcheck` is an autouse session fixture: when the DSN is
 missing it prints one hint and the database-backed tests skip, they never fail.
